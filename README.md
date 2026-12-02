@@ -6,9 +6,15 @@ Standalone rebuild of the "Dynamic Height" feature from **Uneducated Shooter**, 
 
 ## How it works
 
-* **Every frame** it measures how tall the player currently is from the third-person skeleton, which the vanilla animations drive even in first person: the higher of the `HEAD` and `Pelvis` bones, plus a small buffer, above the player's feet. That's compared with the skeleton's standing bounding box (`BBX`).
+* **Every frame while crouched** it measures how tall the player currently is from the third-person skeleton, which the vanilla animations drive even in first person: the higher of the `HEAD` and `Pelvis` bones, plus a small buffer, above the player's feet. That's compared with the skeleton's standing bounding box (`BBX`).
 * **Every physics step** (`bhkCharacterController::IntegrateStepImpl`) it eases the vertical scale of the player's collision shape toward that height. Going from standing to crouched takes about 0.15 s. It shifts the shape down so your feet stay on the ground, then refreshes the shape's bounds.
 * It holds standing height during loading screens and snaps back when the player's 3D is rebuilt or a save loads.
+
+### Performance
+
+* While standing it does almost nothing: a few pointer checks per frame, and the physics hook returns immediately.
+* The bones are looked up once when you crouch (and again only if the skeleton is rebuilt), not every frame.
+* The collision shape is only touched while it's actually changing size.
 
 ### Differences from Uneducated Shooter
 
@@ -31,7 +37,7 @@ Standalone rebuild of the "Dynamic Height" feature from **Uneducated Shooter**, 
 | `fHeightBuffer` | 4.0 | Headroom added above the HEAD / Pelvis bones |
 | `fHeightDiffThreshold` | 5.0 | Ignore height changes smaller than this, to stop jitter |
 
-The defaults are the same as Uneducated Shooter's. Changes apply the next time a save loads.
+The defaults are the same as Uneducated Shooter's. The ini is read when the game starts and again every time a save loads, so changes apply on the next load. A setting that's missing or has an invalid value uses its default, and the log says so.
 
 ## Building
 

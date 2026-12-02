@@ -65,6 +65,12 @@ namespace
 
 void Settings::Load()
 {
+	// Start from defaults, so a line removed from the ini goes back to its default
+	bEnabled = kDefaultEnabled;
+	fMinHeight = kDefaultMinHeight;
+	fHeightBuffer = kDefaultHeightBuffer;
+	fHeightDiffThreshold = kDefaultHeightDiffThreshold;
+
 	const auto    path = GetIniPath();
 	std::ifstream file{ path };
 	if (!file.is_open()) {

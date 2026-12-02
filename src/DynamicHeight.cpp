@@ -7,7 +7,7 @@ namespace DynamicHeight
 	{
 		// Values recovered from Uneducated Shooter
 		constexpr float kMinRatio = 0.6F;
-		constexpr float kMaxRatio = 1.4F;
+		constexpr float kMaxRatio = 1.0F;            // never taller than vanilla
 		constexpr float kSpeedPerSecond = 3.0F;        // max ratio change per second of physics time
 		constexpr float kMaxStepTime = 0.1F;           // cap on a single physics step
 		constexpr float kTranslationPerScale = 1.0F;   // Havok units of downward shift per unit of scale lost
@@ -19,9 +19,31 @@ namespace DynamicHeight
 		std::atomic<bool>  g_snap{ true };
 
 		// ---------- main thread only ----------
-		bool         g_heightInit = false;
-		float        g_storedHeight = 0.0F;
-		RE::NiAVObject* g_last3D = nullptr;
+		bool                        g_heightInit = false;
+		float                       g_storedHeight = 0.0F;
+		RE::NiAVObject*             g_last3D = nullptr;
+		RE::bhkCharacterController* g_lastController = nullptr;
+
+		// Cached skeleton lookups, only held while crouching. Held by reference so a
+		// rebuilt skeleton can never reuse the old address and be mistaken for the
+		// cached one. Allocated once and never destroyed, so nothing touches game
+		// objects while the game is shutting down.
+		struct SkeletonCache
+		{
+			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPointer<RE::NiAVObject> head;
+			RE::NiPointer<RE::NiAVObject> pelvis;
+			RE::NiPointer<RE::BSBound>    bbx;
+
+			void Clear()
+			{
+				root.reset();
+				head.reset();
+				pelvis.reset();
+				bbx.reset();
+			}
+		};
+		SkeletonCache& g_cache = *new SkeletonCache();
 
 		// ---------- physics step only (player controller) ----------
 		float              g_applied = 1.0F;
@@ -68,6 +90,14 @@ namespace DynamicHeight
 		// Runs inside the player's physics step, before the game moves the character
 		void ApplyShape(RE::bhkCharacterController* a_controller)
 		{
+			const bool  snap = g_snap.load(std::memory_order_relaxed) && g_snap.exchange(false);
+			const float target0 = g_targetRatio.load(std::memory_order_relaxed);
+
+			// Standing and already at vanilla height: nothing to do
+			if (!snap && target0 == 1.0F && g_applied == 1.0F) {
+				return;
+			}
+
 			auto shape = a_controller->shapes[1].get();
 			if (!IsDynamicCompound(shape)) {
 				return;
@@ -90,11 +120,11 @@ namespace DynamicHeight
 					reinterpret_cast<std::uintptr_t>(shape), transZ, scaleZ);
 			}
 
-			if (g_snap.exchange(false)) {
+			if (snap) {
 				g_applied = 1.0F;
 			}
 
-			const float target = std::clamp(g_targetRatio.load(std::memory_order_relaxed), kMinRatio, kMaxRatio);
+			const float target = std::clamp(target0, kMinRatio, kMaxRatio);
 			const float dt = std::clamp(*reinterpret_cast<const float*>(&a_controller->stepInfo.m_deltaTime), 0.0F, kMaxStepTime);
 			const float maxStep = dt * kSpeedPerSecond;
 			g_applied = std::clamp(g_applied + std::clamp(target - g_applied, -maxStep, maxStep), kMinRatio, kMaxRatio);
@@ -150,7 +180,10 @@ namespace DynamicHeight
 		{
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			g_heightInit = false;
-			g_snap.store(true);
+			g_snap.store(true, std::memory_order_relaxed);
+			if (g_cache.root) {
+				g_cache.Clear();
+			}
 		}
 	}
 
@@ -173,74 +206,72 @@ namespace DynamicHeight
 			g_last3D = current3D;
 			Reset();
 		}
-
-		auto third = player->Get3D(false);
-		if (!current3D || !third || (player->moreFlags & 0x20) != 0) {
+		if (!current3D || (player->moreFlags & 0x20) != 0) {
 			Reset();
 			return;
 		}
 
+		// Find the controller and hook its class once
 		auto process = player->currentProcess;
 		auto middle = process ? process->middleHigh : nullptr;
 		auto controller = middle ? middle->charController.get() : nullptr;
-		g_playerController.store(controller, std::memory_order_release);
-		if (!controller) {
+		if (controller != g_lastController) {
+			g_lastController = controller;
+			g_playerController.store(controller, std::memory_order_release);
+			if (controller) {
+				EnsureHooked(controller);
+			}
+		}
+
+		// Standing (or disabled): vanilla height, nothing else to do this frame
+		if (!controller || !Settings::bEnabled || !player->IsSneaking()) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			g_heightInit = false;
+			if (g_cache.root) {
+				g_cache.Clear();
+			}
+			return;
+		}
+
+		// Look up the bones only when the skeleton changes, not every frame
+		auto third = player->Get3D(false);
+		if (third != g_cache.root.get()) {
+			static const RE::BSFixedString headName{ "HEAD" };
+			static const RE::BSFixedString pelvisName{ "Pelvis" };
+			static const RE::BSFixedString bbxName{ "BBX" };
+
+			g_cache.root.reset(third);
+			g_cache.head.reset(third ? third->GetObjectByName(headName) : nullptr);
+			g_cache.pelvis.reset(third ? third->GetObjectByName(pelvisName) : nullptr);
+			g_cache.bbx.reset(third ? third->GetExtraData<RE::BSBound>(bbxName) : nullptr);
+		}
+		if (!g_cache.head || !g_cache.pelvis || !g_cache.bbx) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			return;
 		}
-		EnsureHooked(controller);
 
-		if (!Settings::bEnabled) {
-			g_targetRatio.store(1.0F, std::memory_order_relaxed);
-			return;
-		}
-
-		static const RE::BSFixedString headName{ "HEAD" };
-		static const RE::BSFixedString pelvisName{ "Pelvis" };
-		static const RE::BSFixedString bbxName{ "BBX" };
-
-		auto head = third->GetObjectByName(headName);
-		auto pelvis = third->GetObjectByName(pelvisName);
-		auto bbx = static_cast<RE::BSBound*>(third->GetExtraData(bbxName));
-		if (!head || !pelvis || !bbx) {
+		// Hold standing height during loading screens
+		static const RE::BSFixedString loadingMenu{ "LoadingMenu" };
+		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen(loadingMenu)) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			return;
 		}
 
 		// How tall the player is right now, according to the animation
-		const float top = std::max(head->world.translate.z, pelvis->world.translate.z);
+		const float top = std::max(g_cache.head->world.translate.z, g_cache.pelvis->world.translate.z);
 		const float measured = std::max(Settings::fMinHeight, top + Settings::fHeightBuffer - player->data.location.z);
-		const float standing = bbx->extents.z * 2.0F;
-
+		const float standing = g_cache.bbx->extents.z * 2.0F;
 		if (!std::isfinite(measured) || !std::isfinite(standing) || standing <= 1e-4F) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			return;
 		}
 
-		if (!g_heightInit) {
+		if (!g_heightInit || std::abs(measured - g_storedHeight) > Settings::fHeightDiffThreshold) {
 			g_storedHeight = measured;
 			g_heightInit = true;
 		}
 
-		// Hold standing height during loading screens
-		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen("LoadingMenu"sv)) {
-			g_targetRatio.store(1.0F, std::memory_order_relaxed);
-			return;
-		}
-
-		if (std::abs(measured - g_storedHeight) > Settings::fHeightDiffThreshold) {
-			g_storedHeight = measured;
-		}
-
-		// Only crouching lowers the collision; standing stays exactly vanilla and
-		// the collision is never made taller than vanilla
-		const float ratio = player->IsSneaking() ? std::clamp(g_storedHeight / standing, kMinRatio, 1.0F) : 1.0F;
-		g_targetRatio.store(ratio, std::memory_order_relaxed);
-
-		static float lastLogged = -1.0F;
-		if (std::abs(ratio - lastLogged) > 0.05F) {
-			lastLogged = ratio;
-			REX::DEBUG("Height {:.1f} / standing {:.1f} -> ratio {:.2f}", g_storedHeight, standing, ratio);
-		}
+		// Never taller than vanilla
+		g_targetRatio.store(std::clamp(g_storedHeight / standing, kMinRatio, kMaxRatio), std::memory_order_relaxed);
 	}
 }

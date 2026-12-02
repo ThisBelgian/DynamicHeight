@@ -2,10 +2,16 @@
 
 namespace Settings
 {
-	inline bool  bEnabled = true;
-	inline float fMinHeight = 20.0F;            // lowest the measured height may go (game units)
-	inline float fHeightBuffer = 4.0F;          // headroom added above the highest of HEAD / Pelvis
-	inline float fHeightDiffThreshold = 5.0F;   // ignore height changes smaller than this (stops jitter)
+	// Defaults (same as Uneducated Shooter)
+	constexpr bool  kDefaultEnabled = true;
+	constexpr float kDefaultMinHeight = 20.0F;           // lowest the measured height may go (game units)
+	constexpr float kDefaultHeightBuffer = 4.0F;         // headroom added above the highest of HEAD / Pelvis
+	constexpr float kDefaultHeightDiffThreshold = 5.0F;  // ignore height changes smaller than this (stops jitter)
+
+	inline bool  bEnabled = kDefaultEnabled;
+	inline float fMinHeight = kDefaultMinHeight;
+	inline float fHeightBuffer = kDefaultHeightBuffer;
+	inline float fHeightDiffThreshold = kDefaultHeightDiffThreshold;
 
 	// Reads DynamicHeight.ini next to the DLL
 	void Load();
