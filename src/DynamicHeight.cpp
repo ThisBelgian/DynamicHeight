@@ -1,0 +1,246 @@
+#include "DynamicHeight.h"
+#include "Settings.h"
+
+namespace DynamicHeight
+{
+	namespace
+	{
+		// Values recovered from Uneducated Shooter
+		constexpr float kMinRatio = 0.6F;
+		constexpr float kMaxRatio = 1.4F;
+		constexpr float kSpeedPerSecond = 3.0F;        // max ratio change per second of physics time
+		constexpr float kMaxStepTime = 0.1F;           // cap on a single physics step
+		constexpr float kTranslationPerScale = 1.0F;   // Havok units of downward shift per unit of scale lost
+		constexpr std::size_t kIntegrateStepImpl = 0x3C;
+
+		// ---------- shared between main thread and physics step ----------
+		std::atomic<float> g_targetRatio{ 1.0F };
+		std::atomic<void*> g_playerController{ nullptr };
+		std::atomic<bool>  g_snap{ true };
+
+		// ---------- main thread only ----------
+		bool         g_heightInit = false;
+		float        g_storedHeight = 0.0F;
+		RE::NiAVObject* g_last3D = nullptr;
+
+		// ---------- physics step only (player controller) ----------
+		float              g_applied = 1.0F;
+		RE::hknpShape*     g_shape = nullptr;   // shape the baseline belongs to
+		float              g_baseTransZ = 0.0F;
+		float              g_baseScaleZ = 1.0F;
+
+		// ---------- hook table: one entry per controller vtable we patched ----------
+		using IntegrateStep_t = bool (*)(RE::bhkCharacterController*, void*);
+
+		struct HookEntry
+		{
+			std::atomic<std::uintptr_t> vtbl{ 0 };
+			std::atomic<std::uintptr_t> original{ 0 };
+		};
+		std::array<HookEntry, 8> g_hooks;
+
+		IntegrateStep_t FindOriginal(std::uintptr_t a_vtbl)
+		{
+			for (auto& e : g_hooks) {
+				if (e.vtbl.load(std::memory_order_acquire) == a_vtbl) {
+					return reinterpret_cast<IntegrateStep_t>(e.original.load(std::memory_order_relaxed));
+				}
+			}
+			return nullptr;
+		}
+
+		// hknpCompoundShape::instances is private in CommonLibF4; its element
+		// buffer pointer and count sit at the start of the member (0x60 / 0x68).
+		RE::hknpShapeInstance* FirstInstance(RE::hknpShape* a_shape)
+		{
+			auto base = reinterpret_cast<std::byte*>(a_shape);
+			auto data = *reinterpret_cast<RE::hknpShapeInstance**>(base + 0x60);
+			auto size = *reinterpret_cast<std::int32_t*>(base + 0x68);
+			return (data && size > 0) ? data : nullptr;
+		}
+
+		bool IsDynamicCompound(RE::hknpShape* a_shape)
+		{
+			static const std::uintptr_t vtbl = REL::Relocation<std::uintptr_t>{ RE::VTABLE::hknpDynamicCompoundShape[0] }.address();
+			return a_shape && *reinterpret_cast<std::uintptr_t*>(a_shape) == vtbl;
+		}
+
+		// Runs inside the player's physics step, before the game moves the character
+		void ApplyShape(RE::bhkCharacterController* a_controller)
+		{
+			auto shape = a_controller->shapes[1].get();
+			if (!IsDynamicCompound(shape)) {
+				return;
+			}
+			auto inst = FirstInstance(shape);
+			if (!inst) {
+				return;
+			}
+
+			float& transZ = inst->m_transform.m_translation[2];
+			float& scaleZ = inst->m_scale[2];
+
+			// New shape: remember its vanilla transform as the baseline
+			if (shape != g_shape) {
+				g_shape = shape;
+				g_baseTransZ = transZ;
+				g_baseScaleZ = scaleZ;
+				g_applied = 1.0F;
+				REX::INFO("Player collision shape {:X}: vanilla translation.z {:.4f}, scale.z {:.4f}",
+					reinterpret_cast<std::uintptr_t>(shape), transZ, scaleZ);
+			}
+
+			if (g_snap.exchange(false)) {
+				g_applied = 1.0F;
+			}
+
+			const float target = std::clamp(g_targetRatio.load(std::memory_order_relaxed), kMinRatio, kMaxRatio);
+			const float dt = std::clamp(*reinterpret_cast<const float*>(&a_controller->stepInfo.m_deltaTime), 0.0F, kMaxStepTime);
+			const float maxStep = dt * kSpeedPerSecond;
+			g_applied = std::clamp(g_applied + std::clamp(target - g_applied, -maxStep, maxStep), kMinRatio, kMaxRatio);
+
+			const float newScale = g_baseScaleZ * g_applied;
+			const float newTrans = g_baseTransZ + (newScale - g_baseScaleZ) * kTranslationPerScale;
+
+			if (scaleZ != newScale || transZ != newTrans) {
+				scaleZ = newScale;
+				transZ = newTrans;
+				static_cast<RE::hknpCompoundShape*>(shape)->UpdateAabb();
+			}
+		}
+
+		bool IntegrateStepHook(RE::bhkCharacterController* a_controller, void* a_deferred)
+		{
+			const auto vtbl = *reinterpret_cast<std::uintptr_t*>(a_controller);
+			const auto original = FindOriginal(vtbl);
+
+			if (a_controller && a_controller == g_playerController.load(std::memory_order_acquire)) {
+				ApplyShape(a_controller);
+			}
+
+			return original ? original(a_controller, a_deferred) : false;
+		}
+
+		// Patch the vtable of whatever controller class the player uses (once per class)
+		void EnsureHooked(RE::bhkCharacterController* a_controller)
+		{
+			const auto vtbl = *reinterpret_cast<std::uintptr_t*>(a_controller);
+			if (FindOriginal(vtbl)) {
+				return;
+			}
+			const auto slot = vtbl + sizeof(void*) * kIntegrateStepImpl;
+			const auto current = *reinterpret_cast<std::uintptr_t*>(slot);
+			if (current == reinterpret_cast<std::uintptr_t>(&IntegrateStepHook)) {
+				return;
+			}
+			for (auto& e : g_hooks) {
+				if (e.vtbl.load(std::memory_order_relaxed) == 0) {
+					e.original.store(current, std::memory_order_relaxed);
+					e.vtbl.store(vtbl, std::memory_order_release);  // entry is ready before the patch goes live
+					REL::Relocation<std::uintptr_t> rel{ vtbl };
+					rel.write_vfunc(kIntegrateStepImpl, &IntegrateStepHook);
+					REX::INFO("Hooked IntegrateStepImpl on controller vtable {:X}", vtbl);
+					return;
+				}
+			}
+			REX::ERROR("Hook table full, controller vtable {:X} not hooked", vtbl);
+		}
+
+		void Reset()
+		{
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			g_heightInit = false;
+			g_snap.store(true);
+		}
+	}
+
+	void RequestReset()
+	{
+		Reset();
+		g_last3D = nullptr;
+	}
+
+	void OnFrame()
+	{
+		auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return;
+		}
+
+		// Snap back when the player's 3D is rebuilt (load, race menu, power armor...)
+		auto current3D = player->Get3D();
+		if (current3D != g_last3D) {
+			g_last3D = current3D;
+			Reset();
+		}
+
+		auto third = player->Get3D(false);
+		if (!current3D || !third || (player->moreFlags & 0x20) != 0) {
+			Reset();
+			return;
+		}
+
+		auto process = player->currentProcess;
+		auto middle = process ? process->middleHigh : nullptr;
+		auto controller = middle ? middle->charController.get() : nullptr;
+		g_playerController.store(controller, std::memory_order_release);
+		if (!controller) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+		EnsureHooked(controller);
+
+		if (!Settings::bEnabled) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		static const RE::BSFixedString headName{ "HEAD" };
+		static const RE::BSFixedString pelvisName{ "Pelvis" };
+		static const RE::BSFixedString bbxName{ "BBX" };
+
+		auto head = third->GetObjectByName(headName);
+		auto pelvis = third->GetObjectByName(pelvisName);
+		auto bbx = static_cast<RE::BSBound*>(third->GetExtraData(bbxName));
+		if (!head || !pelvis || !bbx) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		// How tall the player is right now, according to the animation
+		const float top = std::max(head->world.translate.z, pelvis->world.translate.z);
+		const float measured = std::max(Settings::fMinHeight, top + Settings::fHeightBuffer - player->data.location.z);
+		const float standing = bbx->extents.z * 2.0F;
+
+		if (!std::isfinite(measured) || !std::isfinite(standing) || standing <= 1e-4F) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		if (!g_heightInit) {
+			g_storedHeight = measured;
+			g_heightInit = true;
+		}
+
+		// Hold standing height during loading screens
+		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen("LoadingMenu"sv)) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		if (std::abs(measured - g_storedHeight) > Settings::fHeightDiffThreshold) {
+			g_storedHeight = measured;
+		}
+
+		// Only crouching lowers the collision; standing stays exactly vanilla and
+		// the collision is never made taller than vanilla
+		const float ratio = player->IsSneaking() ? std::clamp(g_storedHeight / standing, kMinRatio, 1.0F) : 1.0F;
+		g_targetRatio.store(ratio, std::memory_order_relaxed);
+
+		static float lastLogged = -1.0F;
+		if (std::abs(ratio - lastLogged) > 0.05F) {
+			lastLogged = ratio;
+			REX::DEBUG("Height {:.1f} / standing {:.1f} -> ratio {:.2f}", g_storedHeight, standing, ratio);
+		}
+	}
+}

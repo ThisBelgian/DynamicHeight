@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get CommonLibF4
+        run: git clone --recurse-submodules --depth 1 https://github.com/libxse/commonlibf4 lib/commonlibf4
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Build
+        run: |
+          xmake config -y -m releasedbg
+          xmake build -y -v
+
+      - name: Package mod
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Recurse build -Filter DynamicHeight.dll | Select-Object -First 1
+          New-Item -ItemType Directory -Force out/F4SE/Plugins | Out-Null
+          Copy-Item $dll.FullName out/F4SE/Plugins/
+          Copy-Item DynamicHeight.ini out/F4SE/Plugins/
+          Compress-Archive -Path out/F4SE -DestinationPath DynamicHeight-Mod.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DynamicHeight-Mod
+          path: DynamicHeight-Mod.zip
+
+      - name: Publish to dist branch
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          Copy-Item DynamicHeight-Mod.zip $env:RUNNER_TEMP/
+          git checkout --orphan dist
+          git rm -rf --cached . | Out-Null
+          Copy-Item $env:RUNNER_TEMP/DynamicHeight-Mod.zip .
+          git add -f DynamicHeight-Mod.zip
+          git commit -m "Build $env:GITHUB_SHA"
+          git push -f origin dist

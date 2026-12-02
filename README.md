@@ -1,0 +1,47 @@
+# Dynamic Height
+
+Lowers the player's collision when crouching in Fallout 4, so you fit under things you visibly fit under. It's driven by the vanilla crouch animation: no new animations, nothing replaced.
+
+Standalone rebuild of the "Dynamic Height" feature from **Uneducated Shooter**, without its leaning, weapon inertia or camera changes. The original source isn't available anymore, so this was reconstructed from the released DLL and PDB.
+
+## How it works
+
+* **Every frame** it measures how tall the player currently is from the third-person skeleton, which the vanilla animations drive even in first person: the higher of the `HEAD` and `Pelvis` bones, plus a small buffer, above the player's feet. That's compared with the skeleton's standing bounding box (`BBX`).
+* **Every physics step** (`bhkCharacterController::IntegrateStepImpl`) it eases the vertical scale of the player's collision shape toward that height. Going from standing to crouched takes about 0.15 s. It shifts the shape down so your feet stay on the ground, then refreshes the shape's bounds.
+* It holds standing height during loading screens and snaps back when the player's 3D is rebuilt or a save loads.
+
+### Differences from Uneducated Shooter
+
+* Only applies while crouched, and never makes the collision taller than vanilla, so standing collision is exactly vanilla.
+* Reads the collision shape's own vanilla transform as the baseline instead of hard-coding it.
+* Keeps a separate original function per controller type, fixing a rare mix-up in the original if the player's controller type changed.
+
+## Requirements
+
+* Fallout 4 1.11.x (Anniversary Edition)
+* F4SE and Address Library for F4SE Plugins
+* Don't use it together with Uneducated Shooter's own Dynamic Height. Either uninstall Uneducated Shooter or set `bdynamicHeight=0` in its MCM.
+
+## Settings (`DynamicHeight.ini`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `bEnabled` | 1 | Turn the feature on or off |
+| `fMinHeight` | 20.0 | Lowest the measured height may go (game units) |
+| `fHeightBuffer` | 4.0 | Headroom added above the HEAD / Pelvis bones |
+| `fHeightDiffThreshold` | 5.0 | Ignore height changes smaller than this, to stop jitter |
+
+The defaults are the same as Uneducated Shooter's. Changes apply the next time a save loads.
+
+## Building
+
+```bat
+git clone --recurse-submodules https://github.com/libxse/commonlibf4 lib/commonlibf4
+xmake build -y
+```
+
+GitHub Actions builds the mod automatically on every push. The zip is on the `dist` branch and in the Actions artifacts.
+
+## License
+
+GPL-3.0, same as CommonLibF4.
