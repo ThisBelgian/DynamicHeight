@@ -2,7 +2,7 @@
 
 Lowers the player's collision when crouching in Fallout 4, so you fit under things you visibly fit under. It's driven by the vanilla crouch animation: no new animations, nothing replaced.
 
-Standalone rebuild of the "Dynamic Height" feature from **Uneducated Shooter**, without its leaning, weapon inertia or camera changes. The original source isn't available anymore, so this was reconstructed from the released DLL and PDB.
+Standalone rebuild of the "Dynamic Height" feature from **Uneducated Shooter** by jarari, without its leaning, weapon inertia or camera changes. The original source isn't available anymore, so this was reconstructed from the released DLL and PDB, with jarari's permission.
 
 ## How it works
 
@@ -47,6 +47,14 @@ xmake build -y
 ```
 
 GitHub Actions builds the mod automatically on every push. The zip is on the `dist` branch and in the Actions artifacts.
+
+## Credits
+
+* **jarari**: original author of Uneducated Shooter and its Dynamic Height feature. Released as a standalone mod with their permission.
+* **ByteSix**: idea, testing and Nexus release.
+* **ThisBelgian**: development.
+* Reverse engineering and code written with AI assistance (Claude).
+* Built on [CommonLibF4](https://github.com/libxse/commonlibf4) by the libxse team.
 
 ## License
 
