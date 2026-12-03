@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -40,7 +41,24 @@ jobs:
           name: DynamicHeight-Mod
           path: DynamicHeight-Mod.zip
 
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Dynamic Height ${{ github.ref_name }}
+          files: DynamicHeight-Mod.zip
+          body: |
+            Lowers the player's collision when crouching, driven by the vanilla crouch animation.
+
+            **Requirements:** Fallout 4 1.11.x (Anniversary Edition), F4SE, Address Library for F4SE Plugins.
+            Don't combine with Uneducated Shooter's own Dynamic Height (set `bdynamicHeight=0` in its MCM or uninstall it).
+
+            **Install:** add the zip with your mod manager, or copy the `F4SE` folder into `Fallout 4\Data`.
+
+            Original feature by jarari (Uneducated Shooter), released standalone with their permission. See the README for details and credits.
+
       - name: Publish to dist branch
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           git config user.name "github-actions"
