@@ -67,7 +67,7 @@ F4SE_PLUGIN_QUERY(const F4SE::QueryInterface* a_f4se, F4SE::PluginInfo* a_info)
 {
 	a_info->infoVersion = F4SE::PluginInfo::kVersion;
 	a_info->name = "DynamicHeight";
-	a_info->version = 130;  // 1.3.0
+	a_info->version = 140;  // 1.4.0
 
 	if (a_f4se->IsEditor()) {
 		return false;

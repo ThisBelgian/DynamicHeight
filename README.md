@@ -22,7 +22,7 @@ Built on [jarari's multi-runtime CommonLibF4 fork](https://github.com/jarari/Com
 
 * OG's F4SE (0.6.23) has no per-frame "permanent task", so on OG the plugin's main and UI task queues take turns to run once per frame.
 * On OG the player is found through the address F4SE 0.6.23 itself uses for it.
-* Sneaking is read from the actor's movement flags (`0x200`), which need no game address. On NG/AE the game's own `IsSneaking` is used, and the log cross-checks the flag against it.
+* Sneaking is read from the actor's stance field (`ActorState::stance == 1`), which needs no game address, so every version runs the same code. It was verified in game against Fallout 4's own `IsSneaking`.
 * The plugin exports `F4SEPlugin_Query` for OG's plugin loader, alongside the version data NG/AE's loader reads.
 
 ### Differences from Uneducated Shooter

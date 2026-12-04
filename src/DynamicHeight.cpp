@@ -205,47 +205,18 @@ namespace DynamicHeight
 		return RE::PlayerCharacter::GetSingleton();
 	}
 
-	// Sneaking, read from the actor's movement flags (ActorState::moveMode at
-	// Actor+0x130, sneaking = 0x200, next to swimming = 0x400). Same layout on
-	// OG, NG and AE, so it needs no game address.
-	//
-	// NG/AE: the game's own IsSneaking() decides (proven), and the flag is
-	// cross-checked and logged on every change so the OG path can be confirmed.
-	// OG:    the flag decides, since IsSneaking has no verified OG address.
+	// Sneaking = ActorState stance 1 (3-bit field at Actor+0x134, bits 11-13:
+	// 0 standing, 1 sneaking). Verified in game on 1.11.240 against the game's
+	// own IsSneaking (21 of 21 changes matched, standing still and walking).
+	// ActorState sits at Actor+0x128 on OG, NG and AE alike, so this needs no
+	// game address and runs the same code on every version.
 	bool IsPlayerSneaking(RE::PlayerCharacter* a_player)
 	{
-		static const bool isOG = REX::FModule::IsRuntimeOG();
-		const bool        flag = (static_cast<RE::ActorState*>(a_player)->moveMode & 0x200) != 0;
-		if (isOG) {
-			return flag;
-		}
-
-		const bool game = a_player->IsSneaking();
-
-		// Diagnostic: find which ActorState bits track sneaking. On every change
-		// of the game's IsSneaking, record the two ActorState flag words
-		// (Actor+0x130 and +0x134) and narrow down the bits that are always set
-		// while sneaking and always clear while standing.
-		static int           lastGame = -1;
-		static std::uint32_t sneakAnd[2] = { 0xFFFFFFFF, 0xFFFFFFFF };  // bits set in every sneaking sample
-		static std::uint32_t standOr[2] = { 0, 0 };                     // bits set in any standing sample
-		static int           samples = 0;
-		if (lastGame != static_cast<int>(game)) {
-			lastGame = static_cast<int>(game);
-			const auto words = reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(static_cast<RE::ActorState*>(a_player)) + 0x8);
-			for (int i = 0; i < 2; ++i) {
-				if (game) {
-					sneakAnd[i] &= words[i];
-				} else {
-					standOr[i] |= words[i];
-				}
-			}
-			++samples;
-			REX::INFO("Sneak check: IsSneaking={} words +130={:08X} +134={:08X} | sneak-only bits so far: +130={:08X} +134={:08X} ({} samples)",
-				game, words[0], words[1], sneakAnd[0] & ~standOr[0], sneakAnd[1] & ~standOr[1], samples);
-		}
-		(void)flag;
-		return game;
+		// Read the raw word rather than the bitfield, so the result doesn't depend
+		// on how the compiler packs bitfields: exactly what the log measured.
+		const auto state = reinterpret_cast<const std::byte*>(static_cast<const RE::ActorState*>(a_player));
+		const auto word = *reinterpret_cast<const std::uint32_t*>(state + 0x0C);
+		return ((word >> 11) & 0x7) == 1;
 	}
 
 	void OnFrame()
