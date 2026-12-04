@@ -22,8 +22,8 @@
 // Differences from the original:
 //   * the shape's own vanilla transform is captured first and used as the
 //     baseline, instead of hard-coded values
-//   * standing (measured height >= 0.85 of the bounding box) keeps the exact
-//     vanilla collision, and it's never made taller than vanilla
+//   * only applies while sneaking and never above vanilla height, so standing
+//     collision is exactly vanilla
 //   * keeps a separate original function per controller vtable
 
 namespace DynamicHeight

@@ -70,7 +70,6 @@ void Settings::Load()
 	fMinHeight = kDefaultMinHeight;
 	fHeightBuffer = kDefaultHeightBuffer;
 	fHeightDiffThreshold = kDefaultHeightDiffThreshold;
-	fStandingRatio = kDefaultStandingRatio;
 
 	const auto    path = GetIniPath();
 	std::ifstream file{ path };
@@ -111,8 +110,7 @@ void Settings::Load()
 			ok = ParseFloat(value, fHeightBuffer);
 		} else if (key == "fheightdiffthreshold") {
 			ok = ParseFloat(value, fHeightDiffThreshold);
-		} else if (key == "fstandingratio") {
-			ok = ParseFloat(value, fStandingRatio);
+
 		} else {
 			REX::WARN("Unknown ini setting ignored: {}", line);
 		}
@@ -123,8 +121,7 @@ void Settings::Load()
 
 	fMinHeight = std::max(fMinHeight, 1.0F);
 	fHeightDiffThreshold = std::max(fHeightDiffThreshold, 0.0F);
-	fStandingRatio = std::clamp(fStandingRatio, 0.6F, 1.0F);
 
-	REX::INFO("bEnabled={} fMinHeight={} fHeightBuffer={} fHeightDiffThreshold={} fStandingRatio={}",
-		bEnabled, fMinHeight, fHeightBuffer, fHeightDiffThreshold, fStandingRatio);
+	REX::INFO("bEnabled={} fMinHeight={} fHeightBuffer={} fHeightDiffThreshold={}",
+		bEnabled, fMinHeight, fHeightBuffer, fHeightDiffThreshold);
 }

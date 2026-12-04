@@ -205,6 +205,32 @@ namespace DynamicHeight
 		return RE::PlayerCharacter::GetSingleton();
 	}
 
+	// Sneaking, read from the actor's movement flags (ActorState::moveMode at
+	// Actor+0x130, sneaking = 0x200, next to swimming = 0x400). Same layout on
+	// OG, NG and AE, so it needs no game address.
+	//
+	// NG/AE: the game's own IsSneaking() decides (proven), and the flag is
+	// cross-checked and logged on every change so the OG path can be confirmed.
+	// OG:    the flag decides, since IsSneaking has no verified OG address.
+	bool IsPlayerSneaking(RE::PlayerCharacter* a_player)
+	{
+		static const bool isOG = REX::FModule::IsRuntimeOG();
+		const bool        flag = (static_cast<RE::ActorState*>(a_player)->moveMode & 0x200) != 0;
+		if (isOG) {
+			return flag;
+		}
+
+		const bool game = a_player->IsSneaking();
+		static int lastGame = -1;
+		static int lastFlag = -1;
+		if (lastGame != static_cast<int>(game) || lastFlag != static_cast<int>(flag)) {
+			lastGame = static_cast<int>(game);
+			lastFlag = static_cast<int>(flag);
+			REX::INFO("Sneak check: game IsSneaking={} flag 0x200={} -> {}", game, flag, game == flag ? "match" : "MISMATCH");
+		}
+		return game;
+	}
+
 	void OnFrame()
 	{
 		auto player = GetPlayer();
@@ -235,7 +261,7 @@ namespace DynamicHeight
 			}
 		}
 
-		if (!controller || !Settings::bEnabled) {
+		if (!controller || !Settings::bEnabled || !IsPlayerSneaking(player)) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			g_heightInit = false;
 			return;
@@ -272,31 +298,19 @@ namespace DynamicHeight
 			g_heightInit = true;
 		}
 
-		// Standing measures around 0.93 of the bounding box, crouching around
-		// 0.6 - 0.7. Anything at or above fStandingRatio (ini) counts as standing and keeps
-		// the exact vanilla collision. No IsSneaking call needed, so this works
-		// the same on every game version.
 		const float ratio = g_storedHeight / standing;
-		const bool  low = ratio < Settings::fStandingRatio;
 
-		// Log only when switching between standing and low (rare), to help tuning
-		static int lastState = -1;
-		if (lastState != static_cast<int>(low)) {
-			lastState = static_cast<int>(low);
-			REX::INFO("{}: height {:.1f} / standing box {:.1f} = ratio {:.2f}",
-				low ? "Crouched" : "Standing", g_storedHeight, standing, ratio);
-		}
-
-		if (!low) {
-			g_targetRatio.store(1.0F, std::memory_order_relaxed);
-			return;
-		}
-
-		// Hold standing height during loading screens (only checked while low)
+		// Hold standing height during loading screens (only checked while crouched)
 		static const RE::BSFixedString loadingMenu{ "LoadingMenu" };
 		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen(loadingMenu)) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			return;
+		}
+
+		static float lastLogged = -1.0F;
+		if (std::abs(ratio - lastLogged) > 0.02F) {
+			lastLogged = ratio;
+			REX::INFO("Crouched: height {:.1f} / standing box {:.1f} = ratio {:.2f}", g_storedHeight, standing, ratio);
 		}
 
 		g_targetRatio.store(std::clamp(ratio, kMinRatio, kMaxRatio), std::memory_order_relaxed);

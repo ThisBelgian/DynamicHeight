@@ -22,11 +22,12 @@ Built on [jarari's multi-runtime CommonLibF4 fork](https://github.com/jarari/Com
 
 * OG's F4SE (0.6.23) has no per-frame "permanent task", so on OG the plugin's main and UI task queues take turns to run once per frame.
 * On OG the player is found through the address F4SE 0.6.23 itself uses for it.
+* Sneaking is read from the actor's movement flags (`0x200`), which need no game address. On NG/AE the game's own `IsSneaking` is used, and the log cross-checks the flag against it.
 * The plugin exports `F4SEPlugin_Query` for OG's plugin loader, alongside the version data NG/AE's loader reads.
 
 ### Differences from Uneducated Shooter
 
-* Standing keeps exactly the vanilla collision: if your measured height is at least `fStandingRatio` (0.85) of the standing bounding box, nothing is changed. It never makes the collision taller than vanilla either.
+* Only applies while crouched (sneaking), and never makes the collision taller than vanilla, so standing collision is exactly vanilla.
 * Reads the collision shape's own vanilla transform as the baseline instead of hard-coding it.
 * Keeps a separate original function per controller type, fixing a rare mix-up in the original if the player's controller type changed.
 
@@ -47,7 +48,6 @@ One DLL for every version of the game:
 | `fMinHeight` | 20.0 | Lowest the measured height may go (game units) |
 | `fHeightBuffer` | 4.0 | Headroom added above the HEAD / Pelvis bones |
 | `fHeightDiffThreshold` | 5.0 | Ignore height changes smaller than this, to stop jitter |
-| `fStandingRatio` | 0.85 | Measured height ÷ standing box at or above this counts as standing (vanilla collision). The log prints your ratio each time you go from standing to crouched and back |
 
 The defaults are the same as Uneducated Shooter's. The ini is read when the game starts and again every time a save loads, so changes apply on the next load. A setting that's missing or has an invalid value uses its default, and the log says so.
 
