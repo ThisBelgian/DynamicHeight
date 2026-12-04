@@ -24,7 +24,7 @@ namespace DynamicHeight
 		RE::NiAVObject*             g_last3D = nullptr;
 		RE::bhkCharacterController* g_lastController = nullptr;
 
-		// Cached skeleton lookups, only held while crouching. Held by reference so a
+		// Cached skeleton lookups. Held by reference so a
 		// rebuilt skeleton can never reuse the old address and be mistaken for the
 		// cached one. Allocated once and never destroyed, so nothing touches game
 		// objects while the game is shutting down.
@@ -193,9 +193,21 @@ namespace DynamicHeight
 		g_last3D = nullptr;
 	}
 
+	RE::PlayerCharacter* GetPlayer()
+	{
+		// OG 1.10.163: use the player address hard-coded by F4SE 0.6.23 itself
+		// (g_player, 0x05AA4388) rather than an Address Library ID we can't verify
+		static const bool isOG = REX::FModule::IsRuntimeOG();
+		if (isOG) {
+			static REL::Relocation<RE::PlayerCharacter**> player{ REL::Offset(0x5AA4388) };
+			return *player;
+		}
+		return RE::PlayerCharacter::GetSingleton();
+	}
+
 	void OnFrame()
 	{
-		auto player = RE::PlayerCharacter::GetSingleton();
+		auto player = GetPlayer();
 		if (!player) {
 			return;
 		}
@@ -223,13 +235,9 @@ namespace DynamicHeight
 			}
 		}
 
-		// Standing (or disabled): vanilla height, nothing else to do this frame
-		if (!controller || !Settings::bEnabled || !player->IsSneaking()) {
+		if (!controller || !Settings::bEnabled) {
 			g_targetRatio.store(1.0F, std::memory_order_relaxed);
 			g_heightInit = false;
-			if (g_cache.root) {
-				g_cache.Clear();
-			}
 			return;
 		}
 
@@ -250,13 +258,6 @@ namespace DynamicHeight
 			return;
 		}
 
-		// Hold standing height during loading screens
-		static const RE::BSFixedString loadingMenu{ "LoadingMenu" };
-		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen(loadingMenu)) {
-			g_targetRatio.store(1.0F, std::memory_order_relaxed);
-			return;
-		}
-
 		// How tall the player is right now, according to the animation
 		const float top = std::max(g_cache.head->world.translate.z, g_cache.pelvis->world.translate.z);
 		const float measured = std::max(Settings::fMinHeight, top + Settings::fHeightBuffer - player->data.location.z);
@@ -271,7 +272,33 @@ namespace DynamicHeight
 			g_heightInit = true;
 		}
 
-		// Never taller than vanilla
-		g_targetRatio.store(std::clamp(g_storedHeight / standing, kMinRatio, kMaxRatio), std::memory_order_relaxed);
+		// Standing measures around 0.93 of the bounding box, crouching around
+		// 0.6 - 0.7. Anything at or above fStandingRatio (ini) counts as standing and keeps
+		// the exact vanilla collision. No IsSneaking call needed, so this works
+		// the same on every game version.
+		const float ratio = g_storedHeight / standing;
+		const bool  low = ratio < Settings::fStandingRatio;
+
+		// Log only when switching between standing and low (rare), to help tuning
+		static int lastState = -1;
+		if (lastState != static_cast<int>(low)) {
+			lastState = static_cast<int>(low);
+			REX::INFO("{}: height {:.1f} / standing box {:.1f} = ratio {:.2f}",
+				low ? "Crouched" : "Standing", g_storedHeight, standing, ratio);
+		}
+
+		if (!low) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		// Hold standing height during loading screens (only checked while low)
+		static const RE::BSFixedString loadingMenu{ "LoadingMenu" };
+		if (auto ui = RE::UI::GetSingleton(); ui && ui->GetMenuOpen(loadingMenu)) {
+			g_targetRatio.store(1.0F, std::memory_order_relaxed);
+			return;
+		}
+
+		g_targetRatio.store(std::clamp(ratio, kMinRatio, kMaxRatio), std::memory_order_relaxed);
 	}
 }

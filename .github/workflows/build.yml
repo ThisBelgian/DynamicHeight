@@ -15,8 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get CommonLibF4
-        run: git clone --recurse-submodules --depth 1 https://github.com/libxse/commonlibf4 lib/commonlibf4
+      - name: Get CommonLibF4 (jarari multi-runtime fork, OG + NG + AE)
+        run: |
+          git clone --recurse-submodules -b agent/fix-bhk-pickdata-ae https://github.com/jarari/CommonLibF4 lib/commonlibf4
+          git -C lib/commonlibf4 checkout bd6b320765b53842b935083831ca90b095790a51
+          git -C lib/commonlibf4 submodule update --init --recursive
 
       - uses: xmake-io/github-action-setup-xmake@v1
         with:

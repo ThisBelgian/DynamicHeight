@@ -22,8 +22,8 @@
 // Differences from the original:
 //   * the shape's own vanilla transform is captured first and used as the
 //     baseline, instead of hard-coded values
-//   * only applies while sneaking and never above vanilla height, so standing
-//     collision is exactly vanilla
+//   * standing (measured height >= 0.85 of the bounding box) keeps the exact
+//     vanilla collision, and it's never made taller than vanilla
 //   * keeps a separate original function per controller vtable
 
 namespace DynamicHeight
@@ -33,4 +33,7 @@ namespace DynamicHeight
 
 	// Snap back to standing height (save loaded, 3D rebuilt, ...)
 	void RequestReset();
+
+	// Player pointer that is safe on OG, NG and AE
+	RE::PlayerCharacter* GetPlayer();
 }
