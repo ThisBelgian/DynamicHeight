@@ -221,13 +221,30 @@ namespace DynamicHeight
 		}
 
 		const bool game = a_player->IsSneaking();
-		static int lastGame = -1;
-		static int lastFlag = -1;
-		if (lastGame != static_cast<int>(game) || lastFlag != static_cast<int>(flag)) {
+
+		// Diagnostic: find which ActorState bits track sneaking. On every change
+		// of the game's IsSneaking, record the two ActorState flag words
+		// (Actor+0x130 and +0x134) and narrow down the bits that are always set
+		// while sneaking and always clear while standing.
+		static int           lastGame = -1;
+		static std::uint32_t sneakAnd[2] = { 0xFFFFFFFF, 0xFFFFFFFF };  // bits set in every sneaking sample
+		static std::uint32_t standOr[2] = { 0, 0 };                     // bits set in any standing sample
+		static int           samples = 0;
+		if (lastGame != static_cast<int>(game)) {
 			lastGame = static_cast<int>(game);
-			lastFlag = static_cast<int>(flag);
-			REX::INFO("Sneak check: game IsSneaking={} flag 0x200={} -> {}", game, flag, game == flag ? "match" : "MISMATCH");
+			const auto words = reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(static_cast<RE::ActorState*>(a_player)) + 0x8);
+			for (int i = 0; i < 2; ++i) {
+				if (game) {
+					sneakAnd[i] &= words[i];
+				} else {
+					standOr[i] |= words[i];
+				}
+			}
+			++samples;
+			REX::INFO("Sneak check: IsSneaking={} words +130={:08X} +134={:08X} | sneak-only bits so far: +130={:08X} +134={:08X} ({} samples)",
+				game, words[0], words[1], sneakAnd[0] & ~standOr[0], sneakAnd[1] & ~standOr[1], samples);
 		}
+		(void)flag;
 		return game;
 	}
 
@@ -307,11 +324,6 @@ namespace DynamicHeight
 			return;
 		}
 
-		static float lastLogged = -1.0F;
-		if (std::abs(ratio - lastLogged) > 0.02F) {
-			lastLogged = ratio;
-			REX::INFO("Crouched: height {:.1f} / standing box {:.1f} = ratio {:.2f}", g_storedHeight, standing, ratio);
-		}
 
 		g_targetRatio.store(std::clamp(ratio, kMinRatio, kMaxRatio), std::memory_order_relaxed);
 	}
